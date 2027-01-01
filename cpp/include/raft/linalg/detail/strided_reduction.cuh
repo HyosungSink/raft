@@ -11,6 +11,7 @@
 #include <raft/util/cuda_utils.cuh>
 #include <raft/util/kernel_launch.hpp>
 
+#include <cstdint>
 #include <type_traits>
 
 namespace raft {
@@ -27,6 +28,10 @@ namespace detail {
  */
 constexpr int kMaxBlocksDimY = 8192;
 
+template <typename IdxType>
+using StridedOffsetType =
+  std::conditional_t<(sizeof(IdxType) < sizeof(std::int64_t)), std::int64_t, IdxType>;
+
 // Kernel to perform summation along the strided dimension
 // of the matrix, i.e. reduce along columns for row major or reduce along rows
 // for column major layout
@@ -41,15 +46,16 @@ RAFT_KERNEL stridedSummationKernel(
   // Thread reduction
   Type thread_sum  = Type(init);
   Type thread_c    = Type(0);
-  IdxType colStart = blockIdx.x * blockDim.x + threadIdx.x;
+  IdxType colStart = static_cast<IdxType>(blockIdx.x) * blockDim.x + threadIdx.x;
   if (colStart < D) {
     IdxType rowStart = blockIdx.y * blockDim.y + threadIdx.y;
     IdxType stride   = blockDim.y * gridDim.y;
-    for (IdxType j = rowStart; j < N; j += stride) {
-      auto idx = colStart + j * D;
+    using OffsetType = StridedOffsetType<IdxType>;
+    for (OffsetType j = rowStart; j < static_cast<OffsetType>(N); j += stride) {
+      OffsetType idx = static_cast<OffsetType>(colStart) + j * D;
 
       // KahanBabushkaNeumaierSum
-      const Type cur_value = main_op(data[idx], j);
+      const Type cur_value = main_op(data[idx], static_cast<IdxType>(j));
       const Type t         = thread_sum + cur_value;
       if (abs(thread_sum) >= abs(cur_value)) {
         thread_c += (thread_sum - t) + cur_value;
@@ -104,13 +110,14 @@ RAFT_KERNEL stridedReductionKernel(OutType* dots,
 {
   // Thread reduction
   OutType thread_data = init;
-  IdxType colStart    = blockIdx.x * blockDim.x + threadIdx.x;
+  IdxType colStart    = static_cast<IdxType>(blockIdx.x) * blockDim.x + threadIdx.x;
   if (colStart < D) {
     IdxType rowStart = blockIdx.y * blockDim.y + threadIdx.y;
     IdxType stride   = blockDim.y * gridDim.y;
-    for (IdxType j = rowStart; j < N; j += stride) {
-      IdxType idx = colStart + j * D;
-      thread_data = reduce_op(thread_data, main_op(data[idx], j));
+    using OffsetType = StridedOffsetType<IdxType>;
+    for (OffsetType j = rowStart; j < static_cast<OffsetType>(N); j += stride) {
+      OffsetType idx = static_cast<OffsetType>(colStart) + j * D;
+      thread_data    = reduce_op(thread_data, main_op(data[idx], static_cast<IdxType>(j)));
     }
   }
 
