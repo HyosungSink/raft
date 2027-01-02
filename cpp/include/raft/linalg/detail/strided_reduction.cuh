@@ -1,5 +1,5 @@
 /*
- * SPDX-FileCopyrightText: Copyright (c) 2022-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+ * SPDX-FileCopyrightText: Copyright (c) 2022-2027, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -39,17 +39,21 @@ RAFT_KERNEL stridedSummationKernel(
   Type* out, const Type* data, IdxType D, IdxType N, Type init, MainLambda main_op)
 {
   // Thread reduction
-  Type thread_sum  = Type(init);
-  Type thread_c    = Type(0);
-  IdxType colStart = blockIdx.x * blockDim.x + threadIdx.x;
-  if (colStart < D) {
-    IdxType rowStart = blockIdx.y * blockDim.y + threadIdx.y;
-    IdxType stride   = blockDim.y * gridDim.y;
-    for (IdxType j = rowStart; j < N; j += stride) {
-      auto idx = colStart + j * D;
+  Type thread_sum = Type(init);
+  Type thread_c   = Type(0);
+  const IdxType colStart =
+    static_cast<IdxType>(static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x);
+  if (colStart < D && N > 0) {
+    const size_t rowStart = blockIdx.y * blockDim.y + threadIdx.y;
+    const size_t stride   = blockDim.y * gridDim.y;
+    const size_t n_rows   = static_cast<size_t>(N);
+    const size_t n_cols   = static_cast<size_t>(D);
+    for (size_t j = rowStart; j < n_rows; j += stride) {
+      const size_t idx = colStart + j * n_cols;
+      IdxType row      = static_cast<IdxType>(j);
 
       // KahanBabushkaNeumaierSum
-      const Type cur_value = main_op(data[idx], j);
+      const Type cur_value = main_op(data[idx], row);
       const Type t         = thread_sum + cur_value;
       if (abs(thread_sum) >= abs(cur_value)) {
         thread_c += (thread_sum - t) + cur_value;
@@ -104,13 +108,17 @@ RAFT_KERNEL stridedReductionKernel(OutType* dots,
 {
   // Thread reduction
   OutType thread_data = init;
-  IdxType colStart    = blockIdx.x * blockDim.x + threadIdx.x;
-  if (colStart < D) {
-    IdxType rowStart = blockIdx.y * blockDim.y + threadIdx.y;
-    IdxType stride   = blockDim.y * gridDim.y;
-    for (IdxType j = rowStart; j < N; j += stride) {
-      IdxType idx = colStart + j * D;
-      thread_data = reduce_op(thread_data, main_op(data[idx], j));
+  const IdxType colStart =
+    static_cast<IdxType>(static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x);
+  if (colStart < D && N > 0) {
+    const size_t rowStart = blockIdx.y * blockDim.y + threadIdx.y;
+    const size_t stride   = blockDim.y * gridDim.y;
+    const size_t n_rows   = static_cast<size_t>(N);
+    const size_t n_cols   = static_cast<size_t>(D);
+    for (size_t j = rowStart; j < n_rows; j += stride) {
+      const size_t idx = colStart + j * n_cols;
+      IdxType row      = static_cast<IdxType>(j);
+      thread_data      = reduce_op(thread_data, main_op(data[idx], row));
     }
   }
 
